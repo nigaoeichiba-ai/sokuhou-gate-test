@@ -1,0 +1,36 @@
+# Plan A (D52): after the check of a pr/** branch has passed, merge its pull request and start deploy by workflow_dispatch.
+# Only GITHUB_TOKEN is used.  A merge made with it starts no push workflow, but workflow_dispatch is the documented exception.
+# If the repository rules are not met (e.g. Code Owners approval missing for protected files) the merge is refused and nothing is deployed.
+name: merge-and-deploy
+on:
+  workflow_run:
+    workflows: ["check"]
+    types: [completed]
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+jobs:
+  merge:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'pr/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge the pull request of the branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -eu
+          url=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json url --jq '.[0].url')
+          if [ -z "$url" ]; then echo "no open pull request for $BRANCH"; exit 0; fi
+          gh pr merge "$url" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$SHA"
+          echo "merged $url"
+      - name: Start deploy by workflow_dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -eu
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f note="after merge of $BRANCH by GITHUB_TOKEN"
+          echo "dispatched"

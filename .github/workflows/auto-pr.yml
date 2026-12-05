@@ -17,7 +17,7 @@ jobs:
   open:
     runs-on: ubuntu-latest
     steps:
-      - name: Open the pull request and turn on auto-merge
+      - name: Open the pull request
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.ref_name }}
@@ -27,4 +27,3 @@ jobs:
           if [ -z "$url" ]; then
             url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "publish: $BRANCH" --body "Opened by auto-pr for the machine account's branch $BRANCH.")
           fi
-          gh pr merge "$url" --auto --merge

@@ -1,0 +1,30 @@
+# DRAFT (D52, 2026-12-05, not in any repository yet; to be tried in the TEST repository first).
+# A branch pr/** pushed by the machine account gets a pull request and auto-merge by itself, so that nobody has to open a PR by hand.
+# GITHUB_TOKEN does the work (no personal token anywhere).  The merge itself happens only when the repository's rules are met (required checks; Code Owners review for protected files).
+# Needs: Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests" ON; Settings > General > "Allow auto-merge" ON.
+# Known limit: a merge made with GITHUB_TOKEN does not start other workflows (push-triggered deploy); deploy must also run on a schedule or be started by workflow_dispatch from a job that uses its own token.
+name: auto-pr
+on:
+  push:
+    branches: ["pr/**"]
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: auto-pr-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  open:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open the pull request and turn on auto-merge (squash is not used: the commits stay as they are)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -eu
+          url=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --json url --jq '.[0].url')
+          if [ -z "$url" ]; then
+            url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "publish: $BRANCH" --body "Opened by auto-pr for the machine account's branch $BRANCH.")
+          fi
+          gh pr merge "$url" --auto --merge

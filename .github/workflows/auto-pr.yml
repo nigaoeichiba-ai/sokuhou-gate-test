@@ -17,7 +17,7 @@ jobs:
   open:
     runs-on: ubuntu-latest
     steps:
-      - name: Open the pull request and turn on auto-merge (squash is not used: the commits stay as they are)
+      - name: Open the pull request and turn on auto-merge
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.ref_name }}

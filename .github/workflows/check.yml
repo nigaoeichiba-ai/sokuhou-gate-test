@@ -2,7 +2,7 @@ name: check
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "pr/**"]      # the machine account's branch: a PR opened by GITHUB_TOKEN does not start pull_request workflows by itself, but this push does, and the check is reported on the same commit
 jobs:
   check:
     runs-on: ubuntu-latest

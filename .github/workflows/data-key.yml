@@ -1,0 +1,31 @@
+# Stand-in for a data workflow (daily, kuma-live ...) using a dedicated deploy key kept in the Environment "data-publish" (branch rule: main only).
+# It pushes pr/data-* by SSH, so the push event starts auto-pr and check like a push of the machine account.  The key is never printed.
+name: data-key
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: data-publish
+    steps:
+      - uses: actions/checkout@v5
+      - name: Branch, commit, push with the deploy key
+        env:
+          KEY: ${{ secrets.DATA_DEPLOY_KEY }}
+        run: |
+          set -eu
+          test -n "$KEY" || { echo "DATA_DEPLOY_KEY is empty"; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_data && chmod 600 ~/.ssh/id_data
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+          b="pr/data-key-$(date -u +%Y%m%d-%H%M%S)"
+          git config user.name "sokuhou-bot"; git config user.email "sokuhou-bot@users.noreply.github.com"
+          git switch -c "$b"
+          echo "data-key $(date -u +%FT%T)" > data/key-sim.txt
+          git add data/key-sim.txt
+          git commit -m "data-key: plain data change pushed with the deploy key"
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_data -o IdentitiesOnly=yes" git push "git@github.com:${GITHUB_REPOSITORY}.git" "$b"
+          rm -f ~/.ssh/id_data
+          echo "pushed $b"

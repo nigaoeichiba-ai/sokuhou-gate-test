@@ -20,6 +20,12 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'pr/')) }}
     runs-on: ubuntu-latest
     steps:
+      - name: Who pushed (the record the test wants to see)
+        env:
+          ACTOR: ${{ github.event.workflow_run.actor.login }}
+          TRIGGER: ${{ github.event.workflow_run.triggering_actor.login }}
+          HEADCOMMIT: ${{ github.event.workflow_run.head_commit.author.name }}
+        run: echo "actor=$ACTOR triggering_actor=$TRIGGER head_commit_author=$HEADCOMMIT"
       - name: Merge the pull request of the branch
         env:
           GH_TOKEN: ${{ github.token }}

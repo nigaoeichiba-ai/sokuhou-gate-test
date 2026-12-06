@@ -30,5 +30,11 @@ jobs:
           git commit -m "data-sim: plain data change"
           git push origin "$b"
           gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$b" --title "data-sim $b" --body "opened by data-sim with GITHUB_TOKEN"
+          sha=$(git rev-parse HEAD)
           gh workflow run check.yml --repo "$GITHUB_REPOSITORY" --ref "$b"
-          echo "started check on $b"
+          sleep 10
+          id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow check.yml --branch "$b" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
+          echo "check run $id"
+          gh run watch "$id" --repo "$GITHUB_REPOSITORY" --exit-status
+          gh workflow run merge-and-deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f branch="$b" -f sha="$sha"
+          echo "started merge-and-deploy for $b $sha"

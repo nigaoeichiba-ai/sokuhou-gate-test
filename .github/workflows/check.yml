@@ -1,7 +1,7 @@
+# expB3: no pull_request trigger. A PR opened with GITHUB_TOKEN gets its pull_request run stuck in 'Action required'; with the same check name that pending run can keep a required check unsatisfied. One check run per commit: push (machine account) or dispatch (data workflows).
 name: check
 on:
   workflow_dispatch:
-  pull_request:
   push:
     branches: [main, "pr/**"]      # the machine account's branch: a PR opened by GITHUB_TOKEN does not start pull_request workflows by itself, but this push does, and the check is reported on the same commit
 jobs:

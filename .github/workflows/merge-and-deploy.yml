@@ -12,7 +12,7 @@ permissions:
   actions: write
 jobs:
   merge:
-    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'pr/') }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' && ((github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'pr/')) || (github.event.workflow_run.event == 'workflow_dispatch' && startsWith(github.event.workflow_run.head_branch, 'pr/data-'))) }}
     runs-on: ubuntu-latest
     steps:
       - name: Merge the pull request of the branch
@@ -20,10 +20,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -eu
           url=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json url --jq '.[0].url')
           if [ -z "$url" ]; then echo "no open pull request for $BRANCH"; exit 0; fi
+          if [ "$EVENT" = "workflow_dispatch" ]; then   # stand-in of sokuhou.deployonly --data-only: every file of the PR must be under data/
+            number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number')
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$number/files" --jq '.[].filename' > "$RUNNER_TEMP/files.txt"
+            cat "$RUNNER_TEMP/files.txt"
+            if [ ! -s "$RUNNER_TEMP/files.txt" ] || grep -v '^data/' "$RUNNER_TEMP/files.txt"; then echo "not plain data: not merged"; exit 1; fi
+          fi
           gh pr merge "$url" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$SHA"
           echo "merged $url"
       - name: Start deploy by workflow_dispatch

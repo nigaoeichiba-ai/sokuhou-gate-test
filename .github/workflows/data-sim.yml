@@ -1,0 +1,34 @@
+# Stand-in for a data workflow (daily, kuma-live ...): pushes a pr/data-* branch with GITHUB_TOKEN only, opens the PR, starts the check by workflow_dispatch.
+name: data-sim
+on:
+  workflow_dispatch:
+    inputs:
+      bad:
+        description: "true = also change README.md (not data): the dispatch route must refuse to merge it"
+        default: "false"
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+jobs:
+  sim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Branch, commit, push, PR, dispatch the check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BAD: ${{ inputs.bad }}
+        run: |
+          set -eu
+          b="pr/data-sim-$(date -u +%Y%m%d-%H%M%S)"
+          git config user.name "sokuhou-bot"; git config user.email "sokuhou-bot@users.noreply.github.com"
+          git switch -c "$b"
+          echo "data-sim $(date -u +%FT%T)" > data/sim.txt
+          git add data/sim.txt
+          if [ "$BAD" = "true" ]; then echo "x" >> README.md; git add README.md; fi
+          git commit -m "data-sim: plain data change"
+          git push origin "$b"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$b" --title "data-sim $b" --body "opened by data-sim with GITHUB_TOKEN"
+          gh workflow run check.yml --repo "$GITHUB_REPOSITORY" --ref "$b"
+          echo "started check on $b"

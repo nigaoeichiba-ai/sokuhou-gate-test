@@ -1,68 +1,71 @@
-# Test-repository copy of the D52 data route (mirror of the production merge-and-deploy.yml; stand-ins: check.yml, a dummy deploy, a data/-only file rule).
+# D52 plan A (tried in the test repository sokuhou-gate-test, 2026-12-06): after the check of a pr/** branch has passed, merge its pull request, then start the deploy by workflow_dispatch.
+# A merge made with GITHUB_TOKEN starts no push workflow, but workflow_dispatch is the documented exception, so no token other than GITHUB_TOKEN is needed.
+# The merge is refused by the repository rules when they are not met (Code Owners approval for protected files, the required check): then nothing is deployed here; the owner merges such a pull request
+# himself and that push starts deploy-sites the usual way.
+# Which site is deployed: sokuhou.deployonly (the deploy plan's own relevance rule) on the files of the pull request.  Nothing concerned = no deploy; one or more sites = one run each with -f only=<site>;
+# "*" = one run for every site.  This workflow runs main's code only (workflow_run runs from the default branch) and never checks out the branch.
 name: merge-and-deploy
 on:
   workflow_run:
     workflows: ["check"]
     types: [completed]
-  workflow_dispatch:
-    inputs:
-      branch:
-        required: true
-      sha:
-        required: true
 permissions:
-  contents: write
+  contents: write   # gh pr merge (GraphQL mergePullRequest) needs it; this workflow runs main's code only and never checks out the PR branch
   pull-requests: write
   actions: write
-  checks: write   # the data route reports the required check itself, after verifying (see below)
+concurrency:
+  group: merge-and-deploy
+  cancel-in-progress: false
 jobs:
   merge:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'pr/')) }}
-    runs-on: ubuntu-latest
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'pr/') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - name: Who pushed (the record the test wants to see)
-        env:
-          ACTOR: ${{ github.event.workflow_run.actor.login }}
-          TRIGGER: ${{ github.event.workflow_run.triggering_actor.login }}
-          HEADCOMMIT: ${{ github.event.workflow_run.head_commit.author.name }}
-        run: echo "actor=$ACTOR triggering_actor=$TRIGGER head_commit_author=$HEADCOMMIT"
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
       - name: Merge the pull request of the branch
+        id: merge
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
-          SHA: ${{ github.event.workflow_run.head_sha || inputs.sha }}
-          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -eu
           number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number')
-          if [ -z "$number" ]; then echo "no open pull request for $BRANCH"; exit 0; fi
-          if [ "$EVENT" = "workflow_dispatch" ]; then
-            case "$BRANCH" in pr/data-*) ;; *) echo "only pr/data-*: $BRANCH"; exit 1;; esac
-            head=$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)
-            [ "$head" = "$SHA" ] || { echo "branch moved after the check"; exit 1; }
-            ok=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?head_sha=$SHA&status=completed&per_page=20" --jq '[.workflow_runs[] | select(.conclusion=="success" and .head_branch=="'"$BRANCH"'")] | length')
-            [ "$ok" != "0" ] || { echo "no successful check of $SHA"; exit 1; }
-            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$number/files" --jq '.[].filename' > "$RUNNER_TEMP/files.txt"
-            cat "$RUNNER_TEMP/files.txt"
-            if [ ! -s "$RUNNER_TEMP/files.txt" ] || grep -v '^data/' "$RUNNER_TEMP/files.txt"; then echo "not plain data: not merged"; exit 1; fi
-          fi
-          if [ "$EVENT" = "workflow_dispatch" ]; then
-            # a check run started by workflow_dispatch with GITHUB_TOKEN is not counted by the ruleset for the pull request (measured 2026-12-06: "Expected - Waiting for status to be reported"),
-            # so this workflow, which has just verified everything itself, reports the required check "check" on the commit (check run of the GitHub Actions app)
-            gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name=check -f head_sha="$SHA" -f status=completed -f conclusion=success               -f "output[title]=verified by merge-and-deploy" -f "output[summary]=branch pr/data-*, head commit unchanged, check run succeeded, plain data files only"
-            sleep 5
-          fi
-          for try in 1 2 3 4 5 6; do
-            if gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$SHA"; then break; fi
-            [ "$try" = "6" ] && exit 1
-            sleep 10
-          done
-          echo "merged $number"
-      - name: Start deploy by workflow_dispatch
+          if [ -z "$number" ]; then echo "no open pull request for $BRANCH"; echo "merged=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$number/files" --jq '.[].filename' > "$RUNNER_TEMP/files.txt"
+          case "$BRANCH" in
+            pr/data-*)
+              # D57: a branch written with the data deploy key may carry plain data only (not the ad, linkage or site registers, not a protected file, not a workflow). Otherwise it is NOT merged and this run fails, visibly.
+              if ! python -m sokuhou.deployonly --data-only < "$RUNNER_TEMP/files.txt"; then
+                echo "::error::$BRANCH changes files that a data branch may not change (listed above as refused); pull request $number is not merged"
+                exit 1
+              fi
+              ;;
+          esac
+          gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$SHA"
+          echo "merged pull request $number"
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+          echo "files=$RUNNER_TEMP/files.txt" >> "$GITHUB_OUTPUT"
+      - name: Start deploy-sites by workflow_dispatch
+        if: steps.merge.outputs.merged == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
+          FILES: ${{ steps.merge.outputs.files }}
         run: |
           set -eu
-          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f note="after merge of $BRANCH by GITHUB_TOKEN"
-          echo "dispatched"
+          targets=$(python -m sokuhou.deployonly < "$FILES")
+          if [ -z "$targets" ]; then echo "no site is concerned: nothing to deploy"; exit 0; fi
+          for t in $targets; do
+            if [ "$t" = "*" ]; then
+              gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f deploy=true
+            else
+              gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f deploy=true -f only="$t"
+            fi
+            echo "deploy started for $t"
+          done
